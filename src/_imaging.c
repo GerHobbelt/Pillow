@@ -680,7 +680,6 @@ getink(PyObject *color, Imaging im, char *ink) {
                         } else if (!PyArg_ParseTuple(color, "L|i", &r, &a)) {
                             return NULL;
                         }
-                        g = b = r;
                     } else {
                         if (tupleSize != 3 && tupleSize != 4) {
                             PyErr_SetString(
@@ -782,20 +781,6 @@ _new(PyObject *self, PyObject *args) {
     const ModeID mode = findModeID(mode_name);
 
     return PyImagingNew(ImagingNew(mode, xsize, ysize));
-}
-
-static PyObject *
-_new_block(PyObject *self, PyObject *args) {
-    char *mode_name;
-    int xsize, ysize;
-
-    if (!PyArg_ParseTuple(args, "s(ii)", &mode_name, &xsize, &ysize)) {
-        return NULL;
-    }
-
-    const ModeID mode = findModeID(mode_name);
-
-    return PyImagingNew(ImagingNewBlock(mode, xsize, ysize));
 }
 
 static PyObject *
@@ -1077,12 +1062,12 @@ _convert_impl(ImagingObject *self, PyObject *args) {
 
     const ModeID mode = findModeID(mode_name);
 
-    return PyImagingNew(ImagingConvert(
-        NULL,
+    return PyImagingNew(ImagingConvertUsingAllocator(
         self->image,
         mode,
         paletteimage ? paletteimage->image->palette : NULL,
-        dither
+        dither,
+        ImagingNewDirty
     ));
 }
 
@@ -1096,24 +1081,25 @@ _convert(ImagingObject *self, PyObject *args) {
 }
 
 static PyObject *
-_convert_into(ImagingObject *self, PyObject *args) {
-    ImagingObject *imagep;
+_convert_block(ImagingObject *self, PyObject *args) {
+    char *mode_name;
     Imaging result;
-    if (!PyArg_ParseTuple(args, "O!", &Imaging_Type, &imagep)) {
+    if (!PyArg_ParseTuple(args, "s", &mode_name)) {
         return NULL;
     }
 
-    Py_BEGIN_CRITICAL_SECTION2(self, imagep);
-    result = ImagingConvert(
-        imagep->image, self->image, imagep->image->mode, NULL, IMAGING_DITHER_NONE
+    const ModeID mode = findModeID(mode_name);
+    if (mode == IMAGING_MODE_UNKNOWN) {
+        return ImagingError_ValueError("unrecognized image mode");
+    }
+
+    Py_BEGIN_CRITICAL_SECTION(self);
+    result = ImagingConvertUsingAllocator(
+        self->image, mode, NULL, IMAGING_DITHER_NONE, ImagingNewBlock
     );
-    Py_END_CRITICAL_SECTION2();
+    Py_END_CRITICAL_SECTION();
 
-    if (!result) {
-        return NULL;
-    }
-
-    Py_RETURN_NONE;
+    return PyImagingNew(result);
 }
 
 static PyObject *
@@ -1788,12 +1774,19 @@ _point_impl(ImagingObject *self, PyObject *args) {
         if (mode == IMAGING_MODE_I) {
             im = ImagingPoint(self->image, mode, (void *)data);
         } else if (mode != self->image->mode && bands > 1) {
+            if (bands != 4) {
+                memset(lut, 0, sizeof(lut));
+            }
             for (i = 0; i < 256; i++) {
                 lut[i * 4] = CLIP8(data[i]);
-                lut[i * 4 + 1] = CLIP8(data[i + 256]);
-                lut[i * 4 + 2] = CLIP8(data[i + 512]);
-                if (n > 768) {
-                    lut[i * 4 + 3] = CLIP8(data[i + 768]);
+                if (bands == 2) {
+                    lut[i * 4 + 3] = CLIP8(data[i + 256]);
+                } else {
+                    lut[i * 4 + 1] = CLIP8(data[i + 256]);
+                    lut[i * 4 + 2] = CLIP8(data[i + 512]);
+                    if (bands == 4) {
+                        lut[i * 4 + 3] = CLIP8(data[i + 768]);
+                    }
                 }
             }
             im = ImagingPoint(self->image, mode, (void *)lut);
@@ -1932,10 +1925,11 @@ _putdata_impl(ImagingObject *self, PyObject *args) {
                     value = value * scale + offset;
                 }
                 if (image->type == IMAGING_TYPE_I16) {
+                    int value_int = CLIP16(round(value));
                     image->image8[y][x * 2 + (bigendian ? 1 : 0)] =
-                        CLIP8((int)value % 256);
+                        (UINT8)(value_int & 0xff);
                     image->image8[y][x * 2 + (bigendian ? 0 : 1)] =
-                        CLIP8((int)value >> 8);
+                        (UINT8)(value_int >> 8);
                 } else {
                     image->image8[y][x] = (UINT8)CLIP8(value);
                 }
@@ -1951,7 +1945,7 @@ _putdata_impl(ImagingObject *self, PyObject *args) {
                 for (i = x = y = 0; i < n; i++) {
                     double value;
                     set_value_to_item(seq, i);
-                    IMAGING_PIXEL_INT32(image, x, y) = (INT32)(value * scale + offset);
+                    image->image32[y][x] = (INT32)(value * scale + offset);
                     if (++x >= (int)image->xsize) {
                         x = 0, y++;
                     }
@@ -1961,7 +1955,7 @@ _putdata_impl(ImagingObject *self, PyObject *args) {
                 for (i = x = y = 0; i < n; i++) {
                     double value;
                     set_value_to_item(seq, i);
-                    IMAGING_PIXEL_FLOAT32(image, x, y) =
+                    ((FLOAT32 *)image->image32[y])[x] =
                         (FLOAT32)(value * scale + offset);
                     if (++x >= (int)image->xsize) {
                         x = 0, y++;
@@ -4311,7 +4305,7 @@ static struct PyMethodDef methods[] = {
     /* Standard processing methods (Image) */
     {"color_lut_3d", (PyCFunction)_color_lut_3d, METH_VARARGS},
     {"convert", (PyCFunction)_convert, METH_VARARGS},
-    {"convert_into", (PyCFunction)_convert_into, METH_VARARGS},
+    {"convert_block", (PyCFunction)_convert_block, METH_VARARGS},
     {"convert_matrix", (PyCFunction)_convert_matrix, METH_VARARGS},
     {"convert_transparent", (PyCFunction)_convert_transparent, METH_VARARGS},
     {"copy", (PyCFunction)_copy, METH_VARARGS},
@@ -5032,7 +5026,6 @@ static PyMethodDef functions[] = {
     {"blend", (PyCFunction)_blend, METH_VARARGS},
     {"fill", (PyCFunction)_fill, METH_VARARGS},
     {"new", (PyCFunction)_new, METH_VARARGS},
-    {"new_block", (PyCFunction)_new_block, METH_VARARGS},
     {"new_arrow", (PyCFunction)_new_arrow, METH_VARARGS},
     {"merge", (PyCFunction)_merge, METH_VARARGS},
 

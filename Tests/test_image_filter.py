@@ -119,6 +119,8 @@ def test_modefilter(
         ("L", (0, 4, 8)),
         ("RGB", ((0, 0, 0), (4, 0, 0), (8, 0, 0))),
         ("I", (0, 4, 8)),
+        ("I;16", (0, 4, 8)),
+        ("I;16B", (0, 4, 8)),
         ("F", (0.0, 4.0, 8.0)),
     ),
 )
@@ -139,6 +141,30 @@ def test_rankfilter(
     med = im.filter(ImageFilter.MedianFilter).getpixel((1, 1))
     maximum = im.filter(ImageFilter.MaxFilter).getpixel((1, 1))
     assert (minimum, med, maximum) == expected
+
+
+@pytest.mark.parametrize("mode", ("I;16", "I;16L", "I;16B", "I;16N"))
+@pytest.mark.parametrize(
+    "filter",
+    (
+        ImageFilter.MinFilter(3),
+        ImageFilter.MedianFilter(3),
+        ImageFilter.MaxFilter(3),
+        ImageFilter.RankFilter(5, 7),
+    ),
+)
+def test_rankfilter_i16(mode: str, filter: ImageFilter.RankFilter) -> None:
+    # Arrange values whose high and low bytes order differently,
+    # so comparing in the wrong byte order would give wrong results.
+    data = [(i * 0x1F3D) & 0xFFFF for i in range(10 * 10)]
+    im = Image.new(mode, (10, 10))
+    im.putdata(data)
+    reference = Image.new("I", (10, 10))  # Reference image in INT32 mode.
+    reference.putdata(data)
+
+    out = im.filter(filter)
+    assert out.mode == mode
+    assert out.get_flattened_data() == reference.filter(filter).get_flattened_data()
 
 
 @pytest.mark.parametrize(
@@ -205,26 +231,8 @@ def test_rankfilter_overflow() -> None:
 
     for size in (2**31, 2**32 - 1):  # margins of 2**30 and INT_MAX
         rankfilter.size = size
-        with pytest.raises(ValueError, match="filter size too large"):
+        with pytest.raises(Image.DecompressionBombError):
             im.filter(rankfilter)
-
-
-@pytest.mark.parametrize(
-    "mode, fill",
-    (
-        ("L", 0x12),
-        ("I", 0x12345678),
-        ("I;16", 0x1234),
-        ("I;16B", 0x1234),
-        ("F", 1.5),
-        ("RGB", (0x12, 0x34, 0x56)),
-    ),
-)
-@pytest.mark.parametrize("margin", (0, 1, 3))
-def test_expand(mode: str, fill: float | tuple[int, ...], margin: int) -> None:
-    im = Image.new(mode, (5, 4), fill)
-    out = im._new(im.im.expand(margin))  # As done internally by RankFilter
-    assert_image_equal(out, Image.new(mode, (5 + 2 * margin, 4 + 2 * margin), fill))
 
 
 @pytest.mark.parametrize("mode", ("P", "PA"))
