@@ -16,19 +16,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 
-class Deformer(ImageOps.SupportsGetMesh):
-    def getmesh(
-        self, im: Image.Image
-    ) -> list[
-        tuple[tuple[int, int, int, int], tuple[int, int, int, int, int, int, int, int]]
-    ]:
-        x, y = im.size
-        return [((0, 0, x, y), (0, 0, x, 0, x, y, y, 0))]
-
-
-deformer = Deformer()
-
-
 def test_sanity() -> None:
     ImageOps.autocontrast(hopper("L"))
     ImageOps.autocontrast(hopper("RGB"))
@@ -53,9 +40,6 @@ def test_sanity() -> None:
 
     ImageOps.crop(hopper("L"), 1)
     ImageOps.crop(hopper("RGB"), 1)
-
-    ImageOps.deform(hopper("L"), deformer)
-    ImageOps.deform(hopper("RGB"), deformer)
 
     ImageOps.equalize(hopper("L"))
     ImageOps.equalize(hopper("RGB"))
@@ -93,6 +77,45 @@ def test_sanity() -> None:
         ImageOps.sepia(im)
 
         ImageOps.neon(im)
+
+
+def test_sobel() -> None:
+    im = Image.new("L", (6, 4))
+    im.paste(30, (3, 0, 6, 4))
+    im.paste(200, (5, 0, 6, 4))
+
+    edges = ImageOps._sobel(im)
+
+    # Next to a step, the result is the step times 4, the sum of one side of Kx.
+    # So 4 * 30 = 120 next to the step from 0 to 30, while next to the step from
+    # 30 to 200, 4 * (200 - 30) = 680 is clipped to 255. The border stays 0.
+    row = [0, 0, 120, 120, 255, 0]
+    assert edges.tobytes() == bytes([0] * 6 + row * 2 + [0] * 6)
+
+    # Mirrored and rotated edges go through the other three kernels
+    for method in Image.Transpose:
+        assert_image_equal(
+            ImageOps._sobel(im.transpose(method)), edges.transpose(method)
+        )
+
+
+@pytest.mark.parametrize("mode", ("L", "RGB"))
+def test_deform(mode: str) -> None:
+    class Deformer(ImageOps.SupportsGetMesh):
+        def getmesh(
+            self, im: Image.Image
+        ) -> list[
+            tuple[
+                tuple[int, int, int, int], tuple[int, int, int, int, int, int, int, int]
+            ]
+        ]:
+            w, h = im.size
+            return [((0, 0, w, h), (0, 0, 0, h, w, h, w, 0))]
+
+    deformer = Deformer()
+
+    im = hopper(mode)
+    assert_image_equal(ImageOps.deform(im, deformer), im)
 
 
 @pytest.mark.parametrize(
