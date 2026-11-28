@@ -506,7 +506,7 @@ class ImageFile(Image.Image, metaclass=abc.ABCMeta):
             fp = self.fp
         return _get_fp_length(fp)
 
-    def _seek_check(self, frame: int) -> None:
+    def _seek_check(self, frame: int) -> bool:
         deprecate("ImageFile.ImageFile._seek_check", 15, "SeekableImageFile")
         if (
             frame < 0
@@ -519,6 +519,8 @@ class ImageFile(Image.Image, metaclass=abc.ABCMeta):
         ):
             msg = "attempt to seek outside sequence"
             raise EOFError(msg)
+
+        return self.tell() != frame
 
 
 class SeekableImageFile(ImageFile):
@@ -975,7 +977,7 @@ class PyDecoder(PyCodec):
 class PyEncoder(PyCodec):
     """
     Python implementation of a format encoder. Override this class and
-    add the decoding logic in the :meth:`encode` method.
+    add the encoding logic in the :meth:`encode` method.
 
     See :ref:`Writing Your Own File Codec in Python<file-codecs-py>`
     """
