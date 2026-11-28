@@ -169,7 +169,6 @@ class FliImageFile(ImageFile.SeekableImageFile):
 
         framesize = i32(s)
 
-        self.decodermaxblock = framesize
         self.tile = [ImageFile._Tile("fli", None, self.__offset)]
 
         self.__offset += framesize
