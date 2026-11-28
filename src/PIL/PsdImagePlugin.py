@@ -178,7 +178,7 @@ class PsdImageFile(ImageFile.SeekableImageFile):
     def is_animated(self) -> bool:
         return len(self.layers) != 0
 
-    def _seekTo(self, layer: int) -> None:
+    def _seek_to(self, layer: int) -> None:
         if isinstance(self._fp, DeferredError):
             raise self._fp.ex
 
@@ -192,7 +192,6 @@ class PsdImageFile(ImageFile.SeekableImageFile):
             _, self._mode, _, self.tile = self.layers[layer - 1]
         self.frame = layer
         self.fp = self._fp
-        Image.Image.seek(self, layer)
 
     def tell(self) -> int:
         # return layer number (0=image, 1..max=layers)

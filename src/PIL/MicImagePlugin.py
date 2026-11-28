@@ -71,7 +71,7 @@ class MicImageFile(TiffImagePlugin.TiffImageFile):
         self.__fp = self.fp
         self.seek(0)
 
-    def _seekTo(self, frame: int) -> None:
+    def _seek_to(self, frame: int) -> None:
         filename = self.images[frame]
         self.fp = self.ole.openstream(filename)
 
@@ -79,7 +79,6 @@ class MicImageFile(TiffImagePlugin.TiffImageFile):
         Image._decompression_bomb_check(self.size)
 
         self.frame = frame
-        Image.Image.seek(self, frame)
 
     def tell(self) -> int:
         return self.frame
