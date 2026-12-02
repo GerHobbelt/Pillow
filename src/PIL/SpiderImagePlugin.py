@@ -103,6 +103,7 @@ class SpiderImageFile(ImageFile.SeekableImageFile):
     format = "SPIDER"
     format_description = "Spider 2D image"
     _close_exclusive_fp_after_loading = False
+    _constant_mode_and_size = True
 
     stkoffset = 0
 
@@ -134,7 +135,9 @@ class SpiderImageFile(ImageFile.SeekableImageFile):
             raise SyntaxError(msg)
 
         size = int(h[12]), int(h[2])  # size in pixels (width, height)
-        Image._decompression_bomb_check(size)
+        if self.stkoffset != 0 and size != self.size:
+            msg = "size changed during seek"
+            raise ValueError(msg)
         self._size = size
         self.istack = int(h[24])
         self.imgnumber = int(h[27])
@@ -186,7 +189,6 @@ class SpiderImageFile(ImageFile.SeekableImageFile):
         self.fp = self._fp
         self.fp.seek(self.stkoffset)
         self._open()
-        Image._decompression_bomb_check(self.size)
 
     # returns a byte image after rescaling to 0..255
     def convert2byte(self, depth: int = 255) -> Image.Image:
